@@ -258,6 +258,7 @@ check-b-nowin: all $(BOUT)/rtlpcb0 $(OUT)/boottest.bin
 # Lakritz's core: the boot test, the 486's instructions and protected
 # mode as far as privilege levels, in lockstep with the model.
 check-b-lak: all $(BOUT)/rtlpcbl $(OUT)/boottest.bin $(OUT)/i486test.bin $(OUT)/pmtest.bin $(OUT)/pm2test.bin
+	@mkdir -p $(SOCOUT)
 	cp $(OUT)/boottest.bin $(OUT)/boottest.img
 	$(BOUT)/rtlpcbl -bios $(BIOS) -disk $(OUT)/boottest.img -max 200000000 \
 	  -expect "type something" -type "hello\r" -expect "boot test passed"
