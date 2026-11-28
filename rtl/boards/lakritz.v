@@ -26,7 +26,8 @@
  * The other SDRAM boards are built from this file too, with defines
  * (the Makefile's): M86_TOP names the module; M86_UART gives the
  * BIOS's console a serial port; M86_PT8211 sends the sound to a
- * PT8211 DAC and not to the sigma-delta pins; M86_NO_SDDAT leaves
+ * PT8211 DAC and not to the sigma-delta pins, M86_SPDIF to an optical
+ * S/PDIF output (Sergei with an SDRAM module); M86_NO_SDDAT leaves
  * out the card's two unused data lines, where the board's constraint
  * file does not name them. Konfekt is M86_NO_SDDAT; Mozart ML0 and
  * ML1 are all three. None of those has run on a board.
@@ -71,6 +72,8 @@ module `M86_TOP (
     output wire AUD_BCK,
     output wire AUD_WS,
     output wire AUD_DIN,
+`elsif M86_SPDIF
+    output wire AUD_OPTICAL,        // S/PDIF, optical (Sergei)
 `else
     output wire AUDIO_L,
     output wire AUDIO_R,
@@ -238,10 +241,17 @@ module `M86_TOP (
     m86_audio audio (
         .clk(clk), .opl_we(opl_we), .opl_a(opl_a), .opl_d(opl_d), .spk(spk), .sb(sb_sample),
         .aclk(CLK_48), .arst(!apor[7]),
-        .tick(), .frame_req(a_frame), .sample(a_sample), .sd_l(a_sd), .sd_r());
+        .tick(a_tick), .frame_req(a_frame), .sample(a_sample), .sd_l(a_sd), .sd_r());
+    wire a_tick;
 `ifdef M86_PT8211
     m86_pt8211 dac (.aclk(CLK_48), .arst(!apor[7]), .sample(a_sample),
                     .bck(AUD_BCK), .ws(AUD_WS), .din(AUD_DIN));
+`elsif M86_SPDIF
+    audio_spdif spdif (
+        .clk(CLK_48), .rst(!apor[7]), .enable(1'b1),
+        .tick(a_tick), .frame_req(a_frame),
+        .sample_l(a_sample), .sample_r(a_sample),
+        .fs_code(4'd2), .spdif(AUD_OPTICAL));
 `else
     assign AUDIO_L = a_sd;
     assign AUDIO_R = a_sd;

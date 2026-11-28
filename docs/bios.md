@@ -103,7 +103,15 @@ to see.
   written to a card boots as a diskette.
 - Otherwise the card is **hard disk 80h**, 63 sectors per track, with
   16 heads for cards up to 504 MB and more heads above that, to a
-  limit of 1,024 cylinders.
+  limit of 1,024 cylinders (or the geometry the first partition was
+  made for, if it ends on a cylinder).
+- But if the first partition is FAT32 and holds `\SYS\DOS\BOOT.IMG` in
+  one piece (the card shared with the other systems, [card.md](card.md)),
+  that file is **hard disk 80h**, with the geometry of its own partition
+  table, and the whole card is **hard disk 81h**. Each drive is a window
+  onto the card: a first sector and a size, which every call checks
+  against and adds. Interrupt 13h function 08h says there are two hard
+  disks, and the BIOS data area's count says so too.
 
 Limits today:
 

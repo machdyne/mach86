@@ -1,0 +1,33 @@
+What is on Mach86's boot disk (\sys\dos\boot.img), and under which licence
+==========================================================================
+
+The boot disk is a 4 MB FAT12 hard disk image. Besides Mach86's own
+programs it holds these, unmodified unless said:
+
+FreeDOS kernel 2043, FAT32 build (KERNEL.SYS)
+    GPL version 2 or later. Source: github.com/FDOS/kernel, tag ke2043;
+    in a Mach86 release as source-freedos-kernel-ke2043.tar.gz.
+
+FreeCOM 0.86, the command shell (COMMAND.COM)
+    GPL version 2 or later. Source: github.com/FDOS/freecom, tag com086;
+    in a Mach86 release as source-freecom-com086.tar.gz.
+
+HimemX 3.40, the XMS driver (HIMEMX.EXE)
+    GPL (it derives from FreeDOS HIMEM). Source:
+    github.com/Baron-von-Riedesel/HimemX, tag v3.40; in a Mach86 release
+    as source-himemx-v3.40.tar.gz.
+
+The partition table and boot sector (SvarDOS's empty boot image)
+    The boot code derives from FreeDOS's (GPL); its source is the
+    FreeDOS kernel's boot/ directory (in the kernel source above). The
+    image comes from github.com/SvarDOS/core, files/boot-svardos.img.
+
+SHSUCDX and SHSUCDHD, the CD redirector and the image-file CD driver
+    zlib licence. Source: github.com/adoxa/shsucd; assembled from it by
+    Mach86's sim/Makefile (SHSUCDHD flat, with an EXE header made by
+    tools/mkexe.py, no other change).
+
+Mach86's own programs (MOUNT.BAT, AUTOEXEC.BAT, CONFIG.SYS, the test and
+demo programs: DOSTEST, SPEED, GFX, GFX2, TUNE, ADLIB, MOUSE, MOUSET,
+XMSTEST, SLOW, HDMI, SBTEST)
+    The Lone Dynamics Open License, as Mach86 (LICENSE.md).

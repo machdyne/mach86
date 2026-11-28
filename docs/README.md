@@ -14,7 +14,8 @@
 | [video.md](video.md) | The VGA: modes, memory, what is tested |
 | [sound.md](sound.md) | PC speaker, AdLib, and the three ways out |
 | [mouse.md](mouse.md) | The USB mouse and its DOS driver |
-| [card.md](card.md) | The SD card: partitions, CD images |
+| [card.md](card.md) | The SD card: Machdyne's shared card and Mach86's own, CD images |
+| [releases.md](releases.md) | Making and publishing a release |
 | [speed.md](speed.md) | The speed control |
 | [model.md](model.md) | The C reference model: what it covers, how it is tested |
 | [verification.md](verification.md) | How the CPU and the machine are tested |

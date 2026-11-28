@@ -72,15 +72,29 @@ BDA_VCHARH      equ 85h
 E_SIZE          equ 00h         ; size of the EBDA in KB
 E_KIND          equ 10h         ; 0 no disk, 1 floppy image, 2 hard disk
 E_STATUS        equ 11h         ; status of the last disk operation
-E_FD            equ 12h         ; geometry: sectors/track, heads, cylinders
-E_HD            equ 16h
+E_NHD           equ 12h         ; hard disks offered: 1, or 2 (a boot image)
 E_TOTAL         equ 1Ah         ; sectors on the card (dword)
 E_SDSTEP        equ 1Eh         ; how far bringing the card up got
 E_SDANS         equ 1Fh         ; the card's last answer to a command
 
+; The drives, each a window onto the card: its geometry, its first
+; sector on the card and its size in sectors.
+E_FD            equ 20h         ; drive 00h: a floppy image
+E_HD            equ 2Ch         ; drive 80h: the card, or the boot image on it
+E_HD1           equ 38h         ; drive 81h: the card, when 80h is the image
+
 G_SPT           equ 0
 G_HEADS         equ 1
-G_CYLS          equ 2
+G_CYLS          equ 2           ; word
+G_BASE          equ 4           ; dword
+G_TOTAL         equ 8           ; dword
+G_SIZE          equ 12
+
+; Finding \SYS\DOS\BOOT.IMG on a FAT32 first partition.
+E_FATLBA        equ 44h         ; dword: the first FAT
+E_DATA          equ 48h         ; dword: cluster 2
+E_SPC           equ 4Ch         ; sectors per cluster
+E_FATCUR        equ 50h         ; dword: the FAT sector in the buffer, or -1
 
 ; ---- service frame --------------------------------------------------
 ;
@@ -379,6 +393,8 @@ msg_nomem:      db "Memory training failed. System halted.", 13, 10, 0
 msg_card:       db "SD card, ", 0
 msg_floppy:     db " MB, floppy image", 13, 10, 0
 msg_hard:       db " MB", 13, 10, 0
+msg_bootimg:    db " MB, booting \SYS\DOS\BOOT.IMG", 13, 10, 0
+msg_imgapart:   db " (\SYS\DOS\BOOT.IMG not in one piece: not used)", 0
 msg_noboot:     db "No boot disk. System halted.", 13, 10, 0
 msg_exc:        db 13, 10, "Mach86 BIOS: unexpected exception ", 0
 msg_at:         db " at ", 0
@@ -1665,7 +1681,8 @@ disk_setup:
         div     bx
         mov     [E_FD+G_CYLS], ax
         movzx   eax, word [es:BOOT_OFF+13h]
-        mov     [E_TOTAL], eax          ; the volume, not the whole card
+        mov     [E_FD+G_TOTAL], eax     ; the volume, not the whole card
+        mov     dword [E_FD+G_BASE], 0
         mov     ax, BDA_SEG
         mov     es, ax
         or      word [es:BDA_EQUIP], 0001h      ; one diskette drive
@@ -1674,11 +1691,68 @@ disk_setup:
         jmp     .out
 
 .hard:  mov     byte [E_KIND], 2
-        ; Geometry. If the first sector holds a partition table, take
-        ; the heads and sectors per track from where its first
-        ; partition ends: that is the geometry whoever made the disk
-        ; had in mind, and the boot sector inside the partition was
-        ; written for it. A card's size says nothing about that.
+        mov     byte [E_NHD], 1
+        mov     bx, E_HD                ; drive 80h: the whole card
+        mov     dword [bx+G_BASE], 0
+        mov     eax, [E_TOTAL]
+        call    hd_geom
+        ; A FAT32 first partition holding \SYS\DOS\BOOT.IMG (the card
+        ; fertig makes, shared with the other systems): the image is
+        ; drive 80h, booted, and the card drive 81h. DOS then has the
+        ; image as C:, the card's partitions as D: and E:.
+        call    find_bootimg
+        jc      .one
+        push    ecx
+        push    eax
+        mov     si, E_HD                ; the card moves to 81h
+        mov     di, E_HD1
+        mov     cx, G_SIZE
+.copy:  mov     al, [si]
+        mov     [di], al
+        inc     si
+        inc     di
+        loop    .copy
+        pop     eax
+        pop     ecx
+        mov     bx, E_HD
+        mov     [bx+G_BASE], eax
+        mov     di, BOOT_OFF            ; the image's own first sector,
+        push    ecx                     ; for its geometry
+        call    sd_read
+        pop     eax
+        jc      .one_back
+        call    hd_geom
+        mov     byte [E_NHD], 2
+        mov     si, msg_bootimg
+        call    puts
+        jmp     .count
+.one_back:                              ; unreadable: the card alone, as before
+        mov     si, E_HD1
+        mov     di, E_HD
+        mov     cx, G_SIZE
+.back:  mov     al, [si]
+        mov     [di], al
+        inc     si
+        inc     di
+        loop    .back
+.one:   mov     si, msg_hard
+        call    puts
+.count: mov     al, [E_NHD]
+        mov     bx, BDA_SEG
+        mov     es, bx
+        mov     [es:BDA_HDCOUNT], al
+.out:   pop     es
+        pop     ds
+        ret
+
+; The geometry of a hard disk whose first sector is at es:BOOT_OFF
+; and that has eax sectors, into the drive at ds:bx. If the sector
+; holds a partition table, the heads and sectors per track come from
+; where its first partition ends: that is the geometry whoever made
+; the disk had in mind, and the boot sector inside the partition was
+; written for it. A size says nothing about that.
+hd_geom:
+        mov     [bx+G_TOTAL], eax
         cmp     word [es:BOOT_OFF+510], 0AA55h
         jne     .size
         test    byte [es:BOOT_OFF+446], 7Fh     ; boot flag: 00h or 80h
@@ -1695,37 +1769,235 @@ disk_setup:
         jmp     .geom
         ; Otherwise 63 sectors and the fewest heads that reach the end.
 .size:  mov     ch, 63
-        mov     eax, [E_TOTAL]
         mov     cl, 16
-.heads: movzx   ebx, cl
-        imul    ebx, 63 * 1024
-        cmp     eax, ebx
+.heads: movzx   edx, cl
+        imul    edx, 63 * 1024
+        cmp     eax, edx
         jbe     .geom
         cmp     cl, 128
         jae     .max
         shl     cl, 1
         jmp     .heads
 .max:   mov     cl, 255
-.geom:  mov     [E_HD+G_SPT], ch
-        mov     [E_HD+G_HEADS], cl
-        movzx   ebx, cl
-        movzx   eax, ch
-        imul    ebx, eax                ; sectors per cylinder
-        mov     eax, [E_TOTAL]
+.geom:  mov     [bx+G_SPT], ch
+        mov     [bx+G_HEADS], cl
+        push    esi
+        movzx   esi, cl
+        movzx   edx, ch
+        imul    esi, edx                ; sectors per cylinder
+        mov     eax, [bx+G_TOTAL]
         xor     edx, edx
-        div     ebx
+        div     esi
+        pop     esi
         cmp     eax, 1024
         jbe     .cyls
         mov     eax, 1024
-.cyls:  mov     [E_HD+G_CYLS], ax
-        mov     ax, BDA_SEG
-        mov     es, ax
-        mov     byte [es:BDA_HDCOUNT], 1
-        mov     si, msg_hard
-        call    puts
-.out:   pop     es
-        pop     ds
+.cyls:  mov     [bx+G_CYLS], ax
         ret
+
+; Read card sector eax to 0000:BOOT_OFF. Carry on error.
+bi_read:
+        push    es
+        push    di
+        push    ax
+        xor     di, di
+        mov     es, di
+        pop     ax
+        mov     di, BOOT_OFF
+        call    sd_read
+        pop     di
+        pop     es
+        ret
+
+; Find \SYS\DOS\BOOT.IMG on the card's first partition, if that is
+; FAT32. es:BOOT_OFF holds the card's first sector. Returns carry
+; clear, eax = the image's first sector on the card, ecx = its
+; sectors; carry set if there is none, or it is not in one piece
+; (then it is said so). ds = EBDA, es = 0. The buffer is used.
+find_bootimg:
+        cmp     word [es:BOOT_OFF+510], 0AA55h
+        jne     .no
+        mov     al, [es:BOOT_OFF+446+4]
+        cmp     al, 0Bh                         ; FAT32
+        je      .fat
+        cmp     al, 0Ch                         ; FAT32, sector numbers
+        jne     .no
+.fat:   mov     eax, [es:BOOT_OFF+446+8]        ; the partition's first sector
+        push    eax
+        call    bi_read
+        pop     edx
+        jc      .no
+        cmp     word [es:BOOT_OFF+0Bh], 512
+        jne     .no
+        cmp     word [es:BOOT_OFF+16h], 0       ; FAT16's FAT size: 0 on FAT32
+        jne     .no
+        mov     al, [es:BOOT_OFF+0Dh]
+        test    al, al
+        jz      .no
+        mov     [E_SPC], al
+        movzx   eax, word [es:BOOT_OFF+0Eh]     ; reserved sectors
+        add     eax, edx
+        mov     [E_FATLBA], eax
+        movzx   ecx, byte [es:BOOT_OFF+10h]     ; FATs
+        mov     edx, [es:BOOT_OFF+24h]          ; sectors per FAT
+        imul    edx, ecx
+        add     eax, edx
+        mov     [E_DATA], eax
+        mov     dword [E_FATCUR], 0FFFFFFFFh
+        mov     eax, [es:BOOT_OFF+2Ch]          ; the root's first cluster
+        mov     si, name_sys
+        call    dir_find
+        jc      .no
+        test    bl, 10h
+        jz      .no
+        mov     si, name_dos
+        call    dir_find
+        jc      .no
+        test    bl, 10h
+        jz      .no
+        mov     si, name_img
+        call    dir_find
+        jc      .no
+        test    bl, 10h
+        jnz     .no
+        test    ecx, 1FFh                       ; whole sectors only
+        jnz     .no
+        shr     ecx, 9
+        jz      .no
+        ; In one piece: every cluster followed by the next.
+        mov     esi, eax                        ; the first cluster
+        push    eax
+        push    ecx
+        movzx   ebx, byte [E_SPC]
+        mov     eax, ecx
+        add     eax, ebx
+        dec     eax
+        xor     edx, edx
+        div     ebx
+        mov     ecx, eax                        ; clusters
+        mov     eax, esi
+.chain: dec     ecx
+        jz      .whole
+        mov     edx, eax
+        call    fat_next
+        jc      .apart
+        inc     edx
+        cmp     eax, edx
+        jne     .apart
+        jmp     .chain
+.whole: pop     ecx
+        pop     eax
+        sub     eax, 2                          ; the first cluster's sector
+        movzx   ebx, byte [E_SPC]
+        mul     ebx
+        add     eax, [E_DATA]
+        clc
+        ret
+.apart: pop     ecx
+        pop     eax
+        mov     si, msg_imgapart
+        call    puts
+.no:    stc
+        ret
+
+; The next cluster after eax, from the FAT. Carry at the end of the
+; chain or on an error.
+fat_next:
+        push    ebx
+        push    edx
+        mov     ebx, eax
+        shr     eax, 7                          ; 128 entries a sector
+        add     eax, [E_FATLBA]
+        cmp     eax, [E_FATCUR]
+        je      .have
+        push    eax
+        call    bi_read
+        pop     eax
+        jc      .err
+        mov     [E_FATCUR], eax
+.have:  and     ebx, 7Fh
+        shl     bx, 2
+        mov     eax, [es:BOOT_OFF+bx]
+        and     eax, 0FFFFFFFh
+        cmp     eax, 2
+        jb      .err
+        cmp     eax, 0FFFFFF8h
+        jae     .err
+        pop     edx
+        pop     ebx
+        clc
+        ret
+.err:   pop     edx
+        pop     ebx
+        stc
+        ret
+
+; Look for the 11-character name at cs:si in the directory whose
+; first cluster is eax. Returns carry clear, eax = the entry's first
+; cluster, ecx = its size, bl = its attributes; carry if not there.
+dir_find:
+.clus:  push    eax                             ; the cluster
+        sub     eax, 2
+        movzx   ebx, byte [E_SPC]
+        mul     ebx
+        add     eax, [E_DATA]
+        movzx   ecx, byte [E_SPC]               ; its sectors
+.sect:  push    eax
+        push    ecx
+        mov     dword [E_FATCUR], 0FFFFFFFFh
+        call    bi_read
+        jc      .fail2
+        mov     di, BOOT_OFF
+.entry: mov     al, [es:di]
+        test    al, al
+        jz      .fail2                          ; the end of the directory
+        cmp     al, 0E5h
+        je      .skip                           ; deleted
+        cmp     byte [es:di+0Bh], 0Fh
+        je      .skip                           ; a part of a long name
+        push    si
+        push    di
+        mov     cx, 11
+.cmp:   mov     al, [cs:si]
+        cmp     al, [es:di]
+        jne     .diff
+        inc     si
+        inc     di
+        loop    .cmp
+.diff:  pop     di
+        pop     si
+        test    cx, cx                          ; 0: all eleven matched
+        jnz     .skip
+        mov     bl, [es:di+0Bh]
+        mov     ax, [es:di+14h]
+        shl     eax, 16
+        mov     ax, [es:di+1Ah]
+        mov     ecx, [es:di+1Ch]
+        add     sp, 12                          ; the counters and the cluster
+        clc
+        ret
+.skip:  add     di, 32
+        cmp     di, BOOT_OFF + 512
+        jb      .entry
+        pop     ecx
+        pop     eax
+        inc     eax
+        dec     ecx
+        jnz     .sect
+        pop     eax                             ; the next cluster
+        call    fat_next
+        jnc     .clus
+        stc
+        ret
+.fail2: pop     ecx
+        pop     eax
+        pop     eax
+        stc
+        ret
+
+name_sys:       db "SYS        "
+name_dos:       db "DOS        "
+name_img:       db "BOOT    IMG"
 
 ; ====================================================================
 ; INT 13h: disk
@@ -1745,11 +2017,16 @@ int13:  SVC_ENTER
         jne     .nodrive
         mov     si, E_FD
         jmp     .drive
-.not_a: cmp     dl, 80h
-        jne     .nodrive
-        cmp     byte [E_KIND], 2
+.not_a: cmp     byte [E_KIND], 2
         jne     .nodrive
         mov     si, E_HD
+        cmp     dl, 80h
+        je      .drive
+        mov     si, E_HD1
+        cmp     dl, 81h
+        jne     .nodrive
+        cmp     byte [E_NHD], 2
+        jne     .nodrive
 
 .drive: cmp     ah, 01h
         je      .status
@@ -1836,9 +2113,10 @@ int13:  SVC_ENTER
         mov     es, F_ES
         movzx   cx, F_AL
         mov     F_AL, 0                 ; counts the sectors done
-.next:  cmp     eax, [E_TOTAL]
+.next:  cmp     eax, [si+G_TOTAL]
         jae     .nosector
         push    eax
+        add     eax, [si+G_BASE]        ; the drive's window onto the card
         cmp     F_AH, 03h
         je      .write
         cmp     F_AH, 04h
@@ -1862,8 +2140,8 @@ int13:  SVC_ENTER
         jmp     .fail
 
 ; 41h: are the calls with sector numbers there? (hard disk only)
-.ext:   cmp     si, E_HD
-        jne     .bad
+.ext:   cmp     si, E_FD
+        je      .bad
         cmp     F_BX, 55AAh
         jne     .bad
         mov     F_BX, 0AA55h
@@ -1876,8 +2154,8 @@ int13:  SVC_ENTER
 ; ds:si points at a packet: size, count (word, at 2), buffer (far
 ; pointer, at 4), first sector (64 bits, at 8). The count is set to
 ; the number of sectors done.
-.lba:   cmp     si, E_HD
-        jne     .bad
+.lba:   cmp     si, E_FD
+        je      .bad
         mov     fs, F_DS
         mov     bx, F_SI
         cmp     byte [fs:bx], 10h
@@ -1890,9 +2168,10 @@ int13:  SVC_ENTER
         mov     word [fs:bx+2], 0
         test    cx, cx
         jz      .ok
-.lnext: cmp     eax, [E_TOTAL]
+.lnext: cmp     eax, [si+G_TOTAL]
         jae     .nosector
         push    eax
+        add     eax, [si+G_BASE]
         cmp     F_AH, 43h
         je      .lwrite
         cmp     F_AH, 44h
@@ -1921,8 +2200,8 @@ int13:  SVC_ENTER
 
 ; 48h: the drive's size, to the caller's ds:si.
 .extparams:
-        cmp     si, E_HD
-        jne     .bad
+        cmp     si, E_FD
+        je      .bad
         mov     fs, F_DS
         mov     bx, F_SI
         cmp     word [fs:bx], 1Ah
@@ -1935,7 +2214,7 @@ int13:  SVC_ENTER
         mov     [fs:bx+8], eax
         movzx   eax, byte [si+G_SPT]
         mov     [fs:bx+12], eax
-        mov     eax, [E_TOTAL]
+        mov     eax, [si+G_TOTAL]
         mov     [fs:bx+16], eax
         mov     dword [fs:bx+20], 0
         mov     word [fs:bx+24], 512
@@ -1952,13 +2231,16 @@ int13:  SVC_ENTER
         mov     F_CX, cx
         mov     dh, [si+G_HEADS]
         dec     dh
-        mov     dl, 1                   ; one drive of this kind
-        mov     F_DX, dx
+        mov     dl, 1                   ; drives of this kind
+        cmp     si, E_FD
+        je      .one
+        mov     dl, [E_NHD]
+.one:   mov     F_DX, dx
         mov     F_AX, 0
         cmp     si, E_FD
         jne     .ok
         mov     bx, 0004h               ; drive type: 1.44 MB
-        mov     ax, [E_TOTAL]
+        mov     ax, [E_FD+G_TOTAL]
         cmp     ax, 720
         jne     .t2
         mov     bl, 1                   ; 360 KB
@@ -1979,9 +2261,9 @@ int13:  SVC_ENTER
         mov     F_AH, 1                 ; diskette, no change line
         jmp     svc_nocarry
 .fixed: mov     F_AH, 3                 ; fixed disk: cx:dx = sectors
-        mov     ax, [E_TOTAL]
+        mov     ax, [si+G_TOTAL]
         mov     F_DX, ax
-        mov     ax, [E_TOTAL+2]
+        mov     ax, [si+G_TOTAL+2]
         mov     F_CX, ax
         jmp     svc_nocarry
 

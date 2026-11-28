@@ -2,7 +2,7 @@
 #
 # `make help` lists the targets.
 
-.PHONY: lakritz help check check-docs check-sim check-rtl check-b check-fpu check-fpu-rtl vectors \
+.PHONY: release lakritz help check check-docs check-sim check-rtl check-b check-fpu check-fpu-rtl vectors \
         rtl-vectors vectors-b dos rtl-dos dos-b check-b-boot synth synth-b dhry dhry-b check-tb check-soc check-pm check-gfx check-gfx2 check-nobram check-spk check-opl check-mouse check-soc-train check-soc-main card check-card soc-dos check-gate gate-dos sergei_ml2 sergei_ml2_c sergei_ml2_cf sdcard
 
 help:
@@ -43,6 +43,7 @@ help:
 	@echo "  make gate-dos     DOS on the SoC after synthesis (slow)"
 	@echo "  make lakritz      a bitstream for Lakritz (not run on a board)"
 	@echo "  make sergei_ml2   a bitstream for Sergei ML2 (docs/running.md)"
+	@echo "  make release TAG=v0.1   every board, the card files and sums (docs/releases.md)"
 	@echo "  make lakritz      ... for Lakritz"
 	@echo "  make konfekt, mozart_ml0, mozart_ml1, mozart_ml2   ... for those (never built: docs/boards.md)"
 	@echo "  make sdcard       a DOS disk image to write to its microSD card"
@@ -268,7 +269,7 @@ endef
 # Not run on a board (docs/boards.md).
 LAK_OUT = output/lakritz
 RTL_LAK = rtl/cpu/m86_alu.v rtl/cpu/m86b_core.v rtl/cpu/m86c_core.v rtl/cpu/m86_fpu.v rtl/cpu/m86_fparith.v $(wildcard rtl/soc/*.v) \
-          $(addprefix rtl/ext/zeitlos/,sdram_kianv.v audio_out.v ddmi_island.v tmds_encoder.v) \
+          $(addprefix rtl/ext/zeitlos/,sdram_kianv.v audio_out.v audio_spdif.v ddmi_island.v tmds_encoder.v) \
           rtl/ext/usb_hid_host/usb_hid_host.v rtl/ext/usb_hid_host/usb_hid_host_rom.v
 LAK_SEED ?= 3
 LAK_DEFS ?=
@@ -326,6 +327,11 @@ sergei_ml2:
 	cd $(BOARD_OUT) && ecppack --compress --freq 2.4 mach86.config --bit mach86.bit
 	@ls -l $(BOARD_OUT)/mach86.bit
 
+# A release: every board's bitstream, the card files, SHA256SUMS and
+# MANIFEST.json, in output/release (docs/releases.md). TAG names it.
+release:
+	TAG="$(TAG)" BOARDS="$(BOARDS)" tools/release.sh
+
 # The other boards. Each is one of the two builds above with another
 # constraint file and a few defines (rtl/boards/lakritz.v and
 # sergei_ml2.v say which). NONE OF THESE HAS BEEN BUILT OR RUN
@@ -360,6 +366,8 @@ $(eval $(call OTHER_BOARD,konfekt,sdram,--12k,konfekt.lpf,-DM86_NO_SDDAT))
 $(eval $(call OTHER_BOARD,mozart_ml0,sdram,--25k,mozart_ml1.lpf,-DM86_NO_SDDAT -DM86_UART -DM86_PT8211))
 $(eval $(call OTHER_BOARD,mozart_ml1,sdram,--45k,mozart_ml1.lpf,-DM86_NO_SDDAT -DM86_UART -DM86_PT8211))
 $(eval $(call OTHER_BOARD,mozart_ml2,ddr3,--45k,mozart_ml2.lpf,-DM86_NO_SDDAT -DM86_PT8211))
+$(eval $(call OTHER_BOARD,sergei_ml0,sdram,--25k,sergei_ml1.lpf,-DM86_SPDIF))
+$(eval $(call OTHER_BOARD,sergei_ml1,sdram,--45k,sergei_ml1.lpf,-DM86_SPDIF))
 
 # Design B: size, and routed clock on an LFE5U-25F. nextpnr exits with
 # an error when the clock target is missed; the figures are printed

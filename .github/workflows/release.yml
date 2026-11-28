@@ -1,0 +1,67 @@
+# A release, built by GitHub when a tag is pushed (docs/releases.md).
+# Each board is a job of its own (a job may run up to six hours); the
+# last job puts the card, the sources and the sums together and publishes.
+# A board that times out or fails stops the publishing: build that one on
+# a computer of your own with tools/release.sh and publish from there.
+name: release
+on:
+  push:
+    tags: ["*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "the tag to build (it must exist)"
+        required: true
+permissions:
+  contents: write
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  # The tools the board builds use (as in ci.yml: Ubuntu's nextpnr is too old).
+  OSS_CAD: https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-10-01/oss-cad-suite-linux-x64-20261001.tgz
+jobs:
+  board:
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [konfekt, lakritz, sergei_ml0, sergei_ml1, sergei_ml2, mozart_ml0, mozart_ml1, mozart_ml2]
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+      - run: sudo apt-get update && sudo apt-get install -y nasm gcc-multilib mtools dosfstools genisoimage zip
+      - run: curl -sSL -o /tmp/oss.tgz "$OSS_CAD" && tar -C /tmp -xzf /tmp/oss.tgz
+      - run: PATH=/tmp/oss-cad-suite/bin:$PATH BOARDS=${{ matrix.board }} tools/release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: board-${{ matrix.board }}
+          path: |
+            output/release/mach86-${{ matrix.board }}.bit
+            output/release/log/${{ matrix.board }}.result
+  publish:
+    needs: board
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+      - run: sudo apt-get update && sudo apt-get install -y nasm gcc-multilib mtools dosfstools genisoimage zip
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/boards
+      - run: |
+          mkdir -p output/release/log
+          cp /tmp/boards/*/mach86-*.bit output/release/
+          cp /tmp/boards/*/log/*.result output/release/log/
+      # Every bitstream is there, so this only makes the card, the sources,
+      # MANIFEST.json and SHA256SUMS. (The board tools aren't needed.)
+      - run: |
+          mkdir -p output/toolbin
+          for t in yosys nextpnr-ecp5 ecppack; do printf '#!/bin/sh\nexit 1\n' > output/toolbin/$t; chmod +x output/toolbin/$t; done
+          PATH=$PWD/output/toolbin:$PATH tools/release.sh
+      - run: tools/gh-release.sh "$TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}

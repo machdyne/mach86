@@ -4,7 +4,50 @@ How programs get onto the machine. Copy them to the card on any
 computer; a CD image is a file like any other and is put in a drive
 with one command.
 
-## Layout
+There are two layouts. The BIOS tells them apart at power-on.
+
+## The card shared with Machdyne's other systems
+
+This is the card Machdyne ships and `fertig` makes: one card for every
+system (Zeitlos, Kakao, machllm, Mach86, ...), its files side by side.
+
+| | | In DOS |
+|---|---|---|
+| The boot disk | `\SYS\DOS\BOOT.IMG` on partition 1: the same 4 MB FAT12 boot disk as below, as a file | C: |
+| Partition 1 | FAT32, about 3 GB: every system's files (`\sys\...`, Zeitlos's folders at the root, `\docs\<system>`) | D: |
+| Partition 2 | FAT32, the rest of the card: yours | E: |
+| A CD image, once mounted | Any `.ISO` file on D: or E: | F: |
+
+At power-on the BIOS reads partition 1's FAT32 tables, finds
+`\SYS\DOS\BOOT.IMG`, and offers two hard disks: 80h is the boot disk
+(the file's sectors on the card), booted as before; 81h is the whole
+card. DOS then names the boot disk C: and the card's two partitions D:
+and E:. The BIOS says which it did: `SD card, 3900 MB, booting
+\SYS\DOS\BOOT.IMG`.
+
+The file must be in one piece on the card, as the BIOS reads it by
+sector number. A file copied onto a freshly made partition is; `fertig`
+and `tools/mkcard.py -shared` write it first. If it is in pieces, the
+BIOS says so and does not use it, and the card's first sector says
+that there is no boot disk.
+
+Writing to C: changes `BOOT.IMG` itself, in place. That is the point:
+it is a disk. But the file is also on D:, so it shouldn't be changed
+from D: (copied over, say) while C: is in use; and DOS caches each drive
+separately.
+
+Partition 1 ends on a cylinder of 255 heads and 63 sectors, and the
+partition table's cylinder-head-sector fields are written in that
+geometry. The BIOS takes the card's geometry from where partition 1
+ends, and DOS warns about partitions whose fields disagree with it.
+
+A test card in this layout:
+
+```
+python3 tools/mkcard.py card.img output/card/mach86-boot.img -size 4000 -shared 3072 something.iso
+```
+
+## Mach86's own card
 
 | | | In DOS |
 |---|---|---|
@@ -12,8 +55,8 @@ with one command.
 | Partition 2 | The rest of the card, FAT32. Yours: CD images (`.ISO`), programs, directories | D: |
 | A CD image, once mounted | Any `.ISO` file on D: | E: |
 
-The BIOS knows nothing of this. It offers the card as one hard disk;
-DOS finds the two partitions. What the BIOS had to learn is to
+With no `\SYS\DOS\BOOT.IMG` on a FAT32 first partition, the BIOS
+offers the card as one hard disk; DOS finds the two partitions. What the BIOS had to learn is to
 address the disk by sector number (interrupt 13h, functions 41h to
 44h and 48h): the old cylinder-head-sector calls stop at 8 GB, and
 DOS uses the new ones for a FAT32 partition wherever it lies.
@@ -68,7 +111,8 @@ E:\>dir
 
 `MOUNT` is a batch file on the boot disk. It takes out whatever image
 was mounted before and puts the new one in, so it is also how to
-change discs. The CD is at the root of E:, read-only, as a program
+change discs. On the shared card the CD is F:, and a file not found is
+looked for on D: and then E:. The CD is at the root of its drive, read-only, as a program
 that expects to run from a CD wants it. D: is an ordinary disk:
 programs can be copied there, installed there, and write there.
 
@@ -88,6 +132,14 @@ it flat and `tools/mkexe.py` gives it its header, which works
 because the program needs no relocation.
 
 ## How it is tested
+
+The shared card: a 100 MB image with 46 MB for partition 1, booted on
+the reference model: `dir d:\sys\dos` shows `BOOT.IMG`, `dir e:` the
+CD image, `mount test.iso` puts it on F:, and a file on it is typed.
+Also a 3.9 GB card with 3 GB for partition 1 (4 KB clusters: the BIOS
+walks a thousand of them to check the file is in one piece), and one
+whose `BOOT.IMG` was split in two (refused, as above). And Mach86's own
+card (below) still boots and passes `make check-card` with this BIOS.
 
 `make check-card` (needs the fetched files, `mkfs.fat`, `mtools`,
 `genisoimage`): a 64 MB card image with a small CD image on its

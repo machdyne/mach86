@@ -1,7 +1,7 @@
 # Boards
 
-Two boards are supported, Lakritz and Sergei ML2, and four more
-have build rules that have never been run
+Two boards are supported, Lakritz and Sergei ML2, and six more
+have build rules that have not been run
 ([Konfekt and Mozart](#konfekt-and-mozart)). Mach86 keeps its own
 board list and does not aim to run on everything Zeitlos does. Facts about them are taken from Zeitlos
 (`release/hw/boards/*.spec` and `docs/boards.md` at commit `ede46a8`).
@@ -226,6 +226,17 @@ file and a few switches.
 | Serial console | No | Yes | Yes | Yes |
 | Constraints | `boards/konfekt.lpf` | `boards/mozart_ml1.lpf` | `boards/mozart_ml1.lpf` | `boards/mozart_ml2.lpf` |
 | Build | `make konfekt` | `make mozart_ml0` | `make mozart_ml1` | `make mozart_ml2` |
+
+And Sergei with the SDRAM modules, for Machdyne's shared card (every
+system on every board): **Sergei ML0** and **Sergei ML1**, built as
+Lakritz with `M86_SPDIF` (the sound to Sergei's optical output, as on
+Sergei ML2) and the SD card's other two data lines. Their constraint
+file, `boards/sergei_ml1.lpf`, is Mozart ML1's (the same module, so
+the same balls for everything on it) with Sergei's carrier signals:
+`AUD_OPTICAL` on A13 (the module pin the carrier routes to its optical
+transmitter, J5) and `SD_DAT1`/`SD_DAT2` on M2/M3, as in Zeitlos's
+`boards/sergei_ml1.lpf`. No serial header. `make sergei_ml0`,
+`make sergei_ml1`.
 
 The pins are Zeitlos's (`boards/konfekt_v0.lpf`, `mozart_ml1.lpf`,
 `mozart_ml2.lpf` there), trimmed to what Mach86 uses. Mozart ML0 is
