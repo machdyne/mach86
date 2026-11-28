@@ -24,7 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         board: [konfekt, lakritz, sergei_ml0, sergei_ml1, sergei_ml2, mozart_ml0, mozart_ml1, mozart_ml2]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
@@ -42,7 +42,7 @@ jobs:
             output/release/log/${{ matrix.board }}.result
   publish:
     needs: board
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
